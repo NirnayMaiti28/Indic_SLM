@@ -1,0 +1,59 @@
+# Version control
+.git/
+.gitignore
+.github/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+*.ipynb
+
+# Development and testing scripts
+tests/
+test_*.py
+verify_*.py
+
+# Large datasets & raw data (never needed in inference container)
+data/raw/
+data/interim/
+data/augmented/
+data/splits/
+data/processed/
+
+# Training artifacts & unnecessary models
+experiments/
+logs/
+reports/
+assets/
+docs/
+models/teacher/
+models/student/lora_adapter_nokd.pt
+models/.ipynb_checkpoints/
+
+# Frontend development files (only frontend/dist is needed)
+frontend/node_modules/
+frontend/src/
+frontend/public/
+frontend/.vite/
+frontend/package*.json
+frontend/tsconfig*.json
+frontend/vite.config.ts
+frontend/eslint.config.js
+frontend/postcss.config.js
+frontend/tailwind.config.js
+
+# Virtual environments and IDE metadata
+.venv/
+venv/
+ENV/
+env/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

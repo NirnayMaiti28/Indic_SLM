@@ -15,6 +15,7 @@ import { predictFile } from '../api';
 export const BatchView: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [textColumn, setTextColumn] = useState('text');
+  const [groupId, setGroupId] = useState('group_01');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<FilePredictionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +77,34 @@ export const BatchView: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const handleDownloadSubmissionCSV = () => {
+    if (!result || !result.records.length) return;
+
+    const csvRows = [
+      'Id,label',
+      ...result.records.map((r, idx) => {
+        const rawId =
+          r.Id !== undefined ? r.Id : r.id !== undefined ? r.id : r.ID !== undefined ? r.ID : idx + 1;
+        const idStr = String(rawId).replace(/"/g, '""');
+        const validLabels = ['FAVOUR', 'AGAINST', 'NONE'];
+        const lbl = validLabels.includes(r.predicted_stance) ? r.predicted_stance : 'NONE';
+        return `"${idStr}",${lbl}`;
+      }),
+    ];
+
+    const blob = new Blob([csvRows.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    const cleanGroup = (groupId || 'group').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    link.setAttribute('download', `output_${cleanGroup}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const filteredRecords = result
     ? result.records.filter((r) =>
         filterStance === 'ALL' ? true : r.predicted_stance === filterStance
@@ -110,22 +139,34 @@ export const BatchView: React.FC = () => {
               {selectedFile ? selectedFile.name : 'Choose or drag a CSV / JSONL dataset here'}
             </span>
             <span className="text-xs text-slate-400 font-mono">
-              Supported: .csv, .tsv, .jsonl (Max 500 rows per batch)
+              Supported: .csv, .tsv, .jsonl (Max 5,000 rows per batch — evaluation ready)
             </span>
           </div>
         </div>
 
         {/* Configuration Row */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
-          <div className="flex items-center gap-2 text-xs font-mono w-full sm:w-auto">
-            <span className="text-slate-400">Target Text Column:</span>
-            <input
-              type="text"
-              value={textColumn}
-              onChange={(e) => setTextColumn(e.target.value)}
-              placeholder="text"
-              className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-slate-200 text-xs w-28 focus:outline-none focus:border-emerald-500 font-mono"
-            />
+          <div className="flex flex-wrap items-center gap-4 text-xs font-mono w-full sm:w-auto">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">Text Column:</span>
+              <input
+                type="text"
+                value={textColumn}
+                onChange={(e) => setTextColumn(e.target.value)}
+                placeholder="text"
+                className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-slate-200 text-xs w-24 focus:outline-none focus:border-emerald-500 font-mono"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">Group ID:</span>
+              <input
+                type="text"
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                placeholder="group_01"
+                className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-slate-200 text-xs w-28 focus:outline-none focus:border-emerald-500 font-mono"
+              />
+            </div>
           </div>
 
           <button
@@ -195,18 +236,26 @@ export const BatchView: React.FC = () => {
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 font-mono text-xs flex items-center justify-between">
-              <div>
-                <span className="text-slate-400 block text-[10px] uppercase">Export</span>
-                <span className="text-xs text-slate-300">Download with predictions</span>
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 font-mono text-xs flex flex-col justify-between gap-2">
+              <span className="text-slate-400 block text-[10px] uppercase">Export Predictions</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleDownloadSubmissionCSV}
+                  title="Download strict Id,label CSV for evaluation submission"
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>output_{groupId || 'group'}.csv</span>
+                </button>
+                <button
+                  onClick={handleDownloadCSV}
+                  title="Download full CSV with confidence & linguistic metadata"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Full</span>
+                </button>
               </div>
-              <button
-                onClick={handleDownloadCSV}
-                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>CSV</span>
-              </button>
             </div>
           </div>
 

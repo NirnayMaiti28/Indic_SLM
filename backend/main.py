@@ -174,7 +174,7 @@ async def predict_file(
     original_rows: List[Dict[str, Any]] = []
 
     try:
-        decoded = content.decode("utf-8")
+        decoded = content.decode("utf-8-sig")
     except UnicodeDecodeError:
         decoded = content.decode("latin-1")
 
@@ -208,10 +208,10 @@ async def predict_file(
     if not texts:
         raise HTTPException(status_code=400, detail=f"No texts found under column '{text_column}' or file is empty.")
 
-    # Limit maximum batch upload for web API protection
-    if len(texts) > 500:
-        texts = texts[:500]
-        original_rows = original_rows[:500]
+    # Limit maximum batch upload for web API protection (allows 1,000+ evaluation datasets)
+    if len(texts) > 5000:
+        texts = texts[:5000]
+        original_rows = original_rows[:5000]
 
     batch_out = eng.predict_batch(texts, explain=False)
     results = batch_out["results"]

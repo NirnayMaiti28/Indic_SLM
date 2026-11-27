@@ -1,3 +1,13 @@
+---
+title: Indic Climate Stance SLM
+emoji: 🌍
+colorFrom: green
+colorTo: emerald
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Indic Climate Stance Detection: Efficient Multilingual Small Language Model for Hindi & Bengali
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
@@ -232,17 +242,110 @@ Interactive Swagger OpenAPI documentation is accessible at `http://localhost:800
   ```bash
   curl -X POST "http://localhost:8000/api/v1/predict" \
     -H "Content-Type: application/json" \
-    -d '{"text": "जलवायु परिवर्तन बहुत गंभीर खतरा है", "compute_attributions": true}'
+    -d '{"text": "जलवायु परिवर्तन बहुत गंभीर खतरा है", "explain": true}'
   ```
-- **`POST /api/v1/predict/batch`**: High-throughput batched text classification (up to 500 items).
-- **`POST /api/v1/predict/file`**: Multipart CSV/JSONL file upload for batch processing and downloadable results.
+- **`POST /api/v1/predict/batch`**: High-throughput batched text classification.
+- **`POST /api/v1/predict/file`**: Multipart CSV/JSONL file upload (up to 5,000 rows) for batch processing and downloadable `output_<group_id>.csv` (`Id,label`) results.
 - **`GET /api/v1/model/info`**: Model metadata (architecture, layers, LoRA rank/alpha, pooling, checkpoint, device).
 - **`GET /api/v1/benchmarks`**: Comprehensive empirical evaluation metrics, language breakdown, and confusion matrix.
 - **`GET /api/v1/health`**: Real-time service health check and active GPU/CPU device status.
 
-#### Phase F: Legacy Streamlit Demo
+#### Phase F: Evaluation Dataset Batch Prediction (`input.csv` → `output_<group_id>.csv`)
+To generate predictions on an evaluation CSV containing `Id` and `text` columns (e.g., 1,000 samples):
+```bash
+# Option 1: Direct local inference (fastest)
+python predict_evaluation.py --input input.csv --group-id <YOUR_GROUP_ID>
+
+# Option 2: Via deployed Hugging Face Spaces API
+python predict_evaluation.py --input input.csv --group-id <YOUR_GROUP_ID> --api-url https://<YOUR_HF_USERNAME>-<YOUR_SPACE_NAME>.hf.space
+```
+This outputs `output_<YOUR_GROUP_ID>.csv` with exact `Id,label` columns, preserving input IDs and order, and validates 100% schema alignment. You can also upload `input.csv` directly in the **Batch Processing** tab of the web UI and click **Download `output_<group_id>.csv`**.
+
+#### Model Architecture Block Diagram
+![Proposed Model Architecture](assets/figures/proposed_architecture_diagram.png)
+
+#### Phase G: Legacy Streamlit Demo
 ```bash
 streamlit run app/streamlit_app.py
+```
+
+---
+
+## 🚀 Hugging Face Spaces Deployment Guide
+
+This project is fully containerized and pre-configured for direct deployment on **Hugging Face Spaces** using the **Docker SDK**. When deployed, it serves both the **FastAPI REST API** (for external frontends and researcher access) and the pre-compiled **React Web UI** at port `7860`.
+
+### 1. Deployment Steps (Hugging Face Spaces)
+
+1. **Create a New Space on Hugging Face**:
+   - Go to [Hugging Face Spaces](https://huggingface.co/spaces) and click **"Create new Space"**.
+   - Choose a Space name (e.g., `indic-climate-stance-slm`).
+   - Select **Docker** as the Space SDK (Blank template).
+   - Space Hardware: **CPU Basic (2 vCPU · 16 GB RAM)** — Free tier is fully sufficient.
+
+2. **Clone and Push the Repository**:
+   ```bash
+   git remote add space https://huggingface.co/spaces/<YOUR_HF_USERNAME>/<YOUR_SPACE_NAME>
+   git push space main
+   ```
+
+3. **Automatic Build & Startup**:
+   - Hugging Face automatically detects the `Dockerfile` and builds the image.
+   - The lightweight student LoRA checkpoint (`models/student/lora_adapter_kd.pt`, ~409 KB) is bundled directly in the image.
+   - The base encoder (`google/muril-base-cased`) will download automatically on first initialization and be cached in `/home/user/app/.cache/huggingface`.
+
+### 2. Environment Variables
+
+| Variable | Default | Purpose |
+| :--- | :---: | :--- |
+| `PORT` | `7860` | Network port monitored by Hugging Face Spaces. |
+| `HF_LOCAL_FILES_ONLY` | `false` | Set to `false` for automatic Hugging Face model download. Set to `true` for offline/cached local environments. |
+| `PYTHONUNBUFFERED` | `1` | Ensures immediate stdout/stderr flushing in container logs. |
+
+### 3. Local Docker Testing
+
+To test the container build locally before pushing:
+```bash
+# Build the Docker image
+docker build -t indic-climate-slm .
+
+# Run the container mapping port 7860
+docker run -p 7860:7860 indic-climate-slm
+```
+Navigate to `http://localhost:7860` to access the application, or `http://localhost:7860/docs` for the interactive Swagger OpenAPI specification.
+
+### 4. External Frontend & Vercel Deployment
+
+> **Note on Hosting Architecture**: Vercel Serverless Functions enforce a strict 250 MB bundle limit, which cannot fit PyTorch + Transformers + `google/muril-base-cased` (~1.2+ GB). Deploy the **FastAPI ML Backend on Hugging Face Spaces (Docker SDK)** (which also serves the UI directly at `/`), and optionally host the **React Frontend separately on Vercel**:
+
+1. Deploy this repository to **Hugging Face Spaces** (Docker SDK) to obtain your public API URL: `https://<YOUR_HF_USERNAME>-<YOUR_SPACE_NAME>.hf.space`.
+2. In **Vercel**, import the GitHub repository with:
+   - **Root Directory**: `frontend`
+   - **Framework Preset**: `Vite`
+   - **Environment Variable**: `VITE_API_BASE_URL` = `https://<YOUR_HF_USERNAME>-<YOUR_SPACE_NAME>.hf.space`
+3. CORS is pre-configured (`allow_origins=["*"]`) so the Vercel frontend connects directly to the Hugging Face Spaces backend.
+
+#### Example Single Prediction Request (cURL)
+```bash
+curl -X POST "https://<YOUR_HF_USERNAME>-<YOUR_SPACE_NAME>.hf.space/api/v1/predict" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "पेड़ लगाना पर्यावरण के लिए बहुत ज़रूरी है।",
+    "explain": false
+  }'
+```
+
+#### Example Python Client
+```python
+import requests
+
+HF_SPACE_URL = "https://<YOUR_HF_USERNAME>-<YOUR_SPACE_NAME>.hf.space"
+
+response = requests.post(
+    f"{HF_SPACE_URL}/api/v1/predict",
+    json={"text": "জলবায়ু পরিবর্তনের কারণে বন্যা বাড়ছে", "explain": True}
+)
+print(response.json())
 ```
 
 ---

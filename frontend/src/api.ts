@@ -7,7 +7,8 @@ import type {
   FilePredictionResponse,
 } from './types';
 
-const API_BASE = '/api/v1';
+const RAW_ORIGIN = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const API_BASE = RAW_ORIGIN ? `${RAW_ORIGIN}/api/v1` : '/api/v1';
 
 export async function fetchHealth(): Promise<HealthResponse> {
   const res = await fetch(`${API_BASE}/health`);

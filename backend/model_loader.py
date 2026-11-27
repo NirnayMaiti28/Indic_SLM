@@ -32,17 +32,37 @@ LABEL2ID = {"FAVOUR": 0, "AGAINST": 1, "NONE": 2}
 class CompactStudentSLM(nn.Module):
     """4-Layer Depth-Pruned Student Small Language Model with LoRA and Mean-Pooling StanceHead."""
 
-    def __init__(self, encoder_name: str = "google/muril-base-cased", keep_layers: int = 4, r: int = 8, dropout: float = 0.1):
+    def __init__(
+        self,
+        encoder_name: str = "google/muril-base-cased",
+        keep_layers: int = 4,
+        r: int = 8,
+        dropout: float = 0.1,
+        local_files_only: Optional[bool] = None
+    ):
         super().__init__()
         self.encoder_name = encoder_name
         self.keep_layers = keep_layers
 
-        # Load base encoder (safetensors format from local Hugging Face cache)
-        self.encoder = AutoModel.from_pretrained(
-            encoder_name,
-            use_safetensors=True,
-            local_files_only=True
-        )
+        # Check environment variable for local_files_only (defaults to False in deployment)
+        if local_files_only is None:
+            local_files_only = os.getenv("HF_LOCAL_FILES_ONLY", "false").lower() in ("true", "1", "yes")
+
+        # Load base encoder (prefer local cache if available, download from Hub if missing and allowed)
+        try:
+            self.encoder = AutoModel.from_pretrained(
+                encoder_name,
+                use_safetensors=True,
+                local_files_only=True
+            )
+        except OSError:
+            if local_files_only:
+                raise
+            self.encoder = AutoModel.from_pretrained(
+                encoder_name,
+                use_safetensors=True,
+                local_files_only=False
+            )
 
         # 1. Depth-prune transformer layers to 4 layers
         if keep_layers < len(self.encoder.encoder.layer):
@@ -93,24 +113,45 @@ class StanceInferenceEngine:
             cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self, checkpoint_path: Optional[str] = None):
+    def __init__(self, checkpoint_path: Optional[str] = None, local_files_only: Optional[bool] = None, device: Optional[str] = None):
         if getattr(self, "_initialized", False):
             return
 
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        cuda_vis = os.getenv("CUDA_VISIBLE_DEVICES", None)
+        if device is not None:
+            self.device = device
+        elif cuda_vis is not None and cuda_vis.strip() in ("", "-1"):
+            self.device = "cpu"
+        else:
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.encoder_name = "google/muril-base-cased"
         self.checkpoint_path = Path(checkpoint_path or (ROOT / "models" / "student" / "lora_adapter_kd.pt"))
 
-        print(f"[*] Initializing StanceInferenceEngine on device: {self.device.upper()}")
+        if local_files_only is None:
+            self.local_files_only = os.getenv("HF_LOCAL_FILES_ONLY", "false").lower() in ("true", "1", "yes")
+        else:
+            self.local_files_only = local_files_only
+
+        print(f"[*] Initializing StanceInferenceEngine on device: {self.device.upper()} (local_files_only={self.local_files_only})")
         t0 = time.time()
 
-        # 1. Load Tokenizer
-        print(f"[*] Loading tokenizer: {self.encoder_name}...")
-        self.tokenizer = AutoTokenizer.from_pretrained(self.encoder_name, local_files_only=True)
+        # 1. Load Tokenizer (prefer local cache, download from Hub if missing and allowed)
+        print(f"[*] Loading tokenizer: {self.encoder_name} (local_files_only={self.local_files_only})...")
+        try:
+            self.tokenizer = AutoTokenizer.from_pretrained(self.encoder_name, local_files_only=True)
+        except OSError:
+            if self.local_files_only:
+                raise
+            self.tokenizer = AutoTokenizer.from_pretrained(self.encoder_name, local_files_only=False)
 
         # 2. Build Student Architecture
         print(f"[*] Building 4-layer Compact Student SLM with LoRA (r=8)...")
-        self.model = CompactStudentSLM(encoder_name=self.encoder_name, keep_layers=4, r=8)
+        self.model = CompactStudentSLM(
+            encoder_name=self.encoder_name,
+            keep_layers=4,
+            r=8,
+            local_files_only=self.local_files_only
+        )
 
         # 3. Load Trained LoRA Checkpoint
         if not self.checkpoint_path.exists():
@@ -276,9 +317,112 @@ class StanceInferenceEngine:
         return results[:10]
 
     def predict_batch(self, texts: List[str], explain: bool = False, batch_size: int = 32) -> Dict[str, Any]:
-        """Batch inference for multiple inputs."""
+        """Fast mini-batched inference for multiple inputs."""
         t_start = time.perf_counter()
-        results = [self.predict(t, explain=explain) for t in texts]
+        if explain or len(texts) <= 1:
+            results = [self.predict(t, explain=explain) for t in texts]
+        else:
+            results: List[Optional[Dict[str, Any]]] = [None] * len(texts)
+            valid_indices: List[int] = []
+            valid_clean_texts: List[str] = []
+            valid_meta: List[Tuple[str, Any, Any]] = []
+
+            for idx, text in enumerate(texts):
+                if text is None or not str(text).strip():
+                    results[idx] = {
+                        "text": text or "",
+                        "clean_text": "",
+                        "predicted_label": None,
+                        "confidence": None,
+                        "probabilities": None,
+                        "language": None,
+                        "script": None,
+                        "is_code_mixed": False,
+                        "has_negation": False,
+                        "truncated": False,
+                        "latency_ms": 0.0,
+                        "device": self.device,
+                        "explanations": None,
+                        "error": "Input text cannot be empty or whitespace only."
+                    }
+                    continue
+
+                raw_text = str(text).strip()
+                prep = preprocess(raw_text, variant="minimal")
+                lang_profile = analyze_language(raw_text)
+                clean_text = prep.text
+
+                if not clean_text.strip():
+                    results[idx] = {
+                        "text": raw_text,
+                        "clean_text": "",
+                        "predicted_label": None,
+                        "confidence": None,
+                        "probabilities": None,
+                        "language": lang_profile.language,
+                        "script": lang_profile.script,
+                        "is_code_mixed": lang_profile.is_code_mixed,
+                        "has_negation": prep.flags.get("has_negation", False),
+                        "truncated": False,
+                        "latency_ms": 0.0,
+                        "device": self.device,
+                        "explanations": None,
+                        "error": "Text is empty after standard preprocessing."
+                    }
+                    continue
+
+                valid_indices.append(idx)
+                valid_clean_texts.append(clean_text)
+                valid_meta.append((raw_text, prep, lang_profile))
+
+            for start in range(0, len(valid_clean_texts), batch_size):
+                chunk_texts = valid_clean_texts[start:start + batch_size]
+                chunk_indices = valid_indices[start:start + batch_size]
+                chunk_meta = valid_meta[start:start + batch_size]
+
+                t_batch = time.perf_counter()
+                encoded = self.tokenizer(
+                    chunk_texts,
+                    padding=True,
+                    truncation=True,
+                    max_length=64,
+                    return_tensors="pt"
+                )
+                input_ids = encoded["input_ids"].to(self.device)
+                attention_mask = encoded["attention_mask"].to(self.device)
+
+                with torch.no_grad():
+                    logits = self.model(input_ids=input_ids, attention_mask=attention_mask)
+                    probs_batch = torch.softmax(logits, dim=-1).cpu().numpy()
+
+                per_item_ms = round(((time.perf_counter() - t_batch) * 1000) / max(len(chunk_texts), 1), 2)
+                token_counts = attention_mask.sum(dim=1).cpu().tolist()
+
+                for j, orig_idx in enumerate(chunk_indices):
+                    raw_text, prep, lang_profile = chunk_meta[j]
+                    probs = probs_batch[j]
+                    pred_idx = int(probs.argmax())
+                    results[orig_idx] = {
+                        "text": raw_text,
+                        "clean_text": chunk_texts[j],
+                        "predicted_label": ID2LABEL[pred_idx],
+                        "confidence": round(float(probs[pred_idx]), 4),
+                        "probabilities": {
+                            "FAVOUR": round(float(probs[0]), 4),
+                            "AGAINST": round(float(probs[1]), 4),
+                            "NONE": round(float(probs[2]), 4)
+                        },
+                        "language": lang_profile.language,
+                        "script": lang_profile.script,
+                        "is_code_mixed": lang_profile.is_code_mixed,
+                        "has_negation": prep.flags.get("has_negation", False),
+                        "truncated": bool(token_counts[j] >= 64),
+                        "latency_ms": per_item_ms,
+                        "device": self.device,
+                        "explanations": None,
+                        "error": None
+                    }
+
         total_time = time.perf_counter() - t_start
         latency_ms = round(total_time * 1000, 2)
         throughput = round(len(texts) / max(total_time, 1e-6), 2)
@@ -291,5 +435,5 @@ class StanceInferenceEngine:
         }
 
 
-def get_inference_engine() -> StanceInferenceEngine:
-    return StanceInferenceEngine()
+def get_inference_engine(checkpoint_path: Optional[str] = None, local_files_only: Optional[bool] = None, device: Optional[str] = None) -> StanceInferenceEngine:
+    return StanceInferenceEngine(checkpoint_path=checkpoint_path, local_files_only=local_files_only, device=device)

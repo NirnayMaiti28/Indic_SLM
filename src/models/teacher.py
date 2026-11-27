@@ -22,11 +22,17 @@ class StanceModel(nn.Module):
                  pooling: str = "cls", num_hidden_layers: int | None = None):
         super().__init__()
         self.encoder_name = encoder_name
-        self.config = AutoConfig.from_pretrained(encoder_name)
+        try:
+            self.config = AutoConfig.from_pretrained(encoder_name, local_files_only=True)
+        except OSError:
+            self.config = AutoConfig.from_pretrained(encoder_name)
         if num_hidden_layers is not None:
             self.config.num_hidden_layers = num_hidden_layers
             self.config.pruned_layers = list(range(num_hidden_layers, 12)) if num_hidden_layers < 12 else []
-        self.encoder = AutoModel.from_pretrained(encoder_name, config=self.config, use_safetensors=True)
+        try:
+            self.encoder = AutoModel.from_pretrained(encoder_name, config=self.config, use_safetensors=True, local_files_only=True)
+        except OSError:
+            self.encoder = AutoModel.from_pretrained(encoder_name, config=self.config, use_safetensors=True)
         self.head = StanceHead(self.config.hidden_size, num_labels, dropout, pooling)
         self.pooling = pooling
 
@@ -67,7 +73,10 @@ def prune_layers(model: StanceModel, keep_layers: int) -> StanceModel:
 
 
 def load_tokenizer(name: str):
-    return AutoTokenizer.from_pretrained(name)
+    try:
+        return AutoTokenizer.from_pretrained(name, local_files_only=True)
+    except OSError:
+        return AutoTokenizer.from_pretrained(name)
 
 
 def build_teacher(encoder_name: str, pooling: str = "cls", dropout: float = 0.1) -> StanceModel:
