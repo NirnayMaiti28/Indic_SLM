@@ -8,7 +8,6 @@ ENV PYTHONUNBUFFERED=1 \
     HF_LOCAL_FILES_ONLY=false \
     HOME=/home/user \
     HF_HOME=/home/user/app/.cache/huggingface \
-    TRANSFORMERS_CACHE=/home/user/app/.cache/huggingface \
     TORCH_HOME=/home/user/app/.cache/torch \
     PATH=/home/user/.local/bin:$PATH
 
@@ -37,6 +36,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
 COPY --chown=user:user requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Pre-cache base MuRIL encoder & tokenizer in image for fast Cloud Run / container cold starts
+RUN python -c "from transformers import AutoModel, AutoTokenizer; AutoTokenizer.from_pretrained('google/muril-base-cased'); AutoModel.from_pretrained('google/muril-base-cased', use_safetensors=True)"
+
 # Copy application modules and configurations
 COPY --chown=user:user config.yaml .
 COPY --chown=user:user pyproject.toml .
@@ -49,8 +51,8 @@ COPY --chown=user:user models/student/lora_adapter_kd.pt ./models/student/lora_a
 # Copy production frontend build for integrated SPA serving
 COPY --chown=user:user frontend/dist/ ./frontend/dist/
 
-# Expose port 7860 for Hugging Face Spaces
+# Expose default port
 EXPOSE 7860
 
-# Start FastAPI application via Uvicorn listening on 0.0.0.0:7860
-CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "7860"]
+# Start FastAPI application listening on dynamic $PORT (8080 on Cloud Run, 7860 on HF Spaces)
+CMD ["sh", "-c", "python -m uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-7860}"]

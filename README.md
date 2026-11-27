@@ -314,16 +314,42 @@ docker run -p 7860:7860 indic-climate-slm
 ```
 Navigate to `http://localhost:7860` to access the application, or `http://localhost:7860/docs` for the interactive Swagger OpenAPI specification.
 
-### 4. External Frontend & Vercel Deployment
+### 4. Google Cloud Run Deployment (Recommended Free Tier / 2 GiB RAM)
 
-> **Note on Hosting Architecture**: Vercel Serverless Functions enforce a strict 250 MB bundle limit, which cannot fit PyTorch + Transformers + `google/muril-base-cased` (~1.2+ GB). Deploy the **FastAPI ML Backend on Hugging Face Spaces (Docker SDK)** (which also serves the UI directly at `/`), and optionally host the **React Frontend separately on Vercel**:
+Deploy the entire unified platform (FastAPI backend + React UI) directly from GitHub using **Google Cloud Shell** (`https://shell.cloud.google.com` — `gcloud` is pre-installed):
 
-1. Deploy this repository to **Hugging Face Spaces** (Docker SDK) to obtain your public API URL: `https://<YOUR_HF_USERNAME>-<YOUR_SPACE_NAME>.hf.space`.
-2. In **Vercel**, import the GitHub repository with:
+```bash
+# 1. Clone from GitHub
+git clone https://github.com/NirnayMaiti28/Indic_SLM.git
+cd Indic_SLM
+
+# 2. Set your GCP project and enable required APIs
+gcloud config set project <YOUR_GCP_PROJECT_ID>
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+
+# 3. Deploy container directly (2 GiB RAM, 1 vCPU, public access)
+gcloud run deploy indic-climate-stance-slm \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --memory 2Gi \
+  --cpu 1 \
+  --timeout 300 \
+  --cpu-boost
+```
+
+Once complete, Google Cloud Run prints your live HTTPS Service URL (`https://indic-climate-stance-slm-xxxxxx-uc.a.run.app`) serving both the interactive React web interface (`/`) and REST API (`/api/v1/predict`, `/docs`).
+
+### 5. External Frontend & Vercel Deployment
+
+> **Note on Hosting Architecture**: Vercel Serverless Functions enforce a strict 250 MB bundle limit, which cannot fit PyTorch + Transformers + `google/muril-base-cased` (~1.2+ GB). Deploy the **FastAPI ML Backend on Google Cloud Run** (or Hugging Face Spaces), and optionally host the **React Frontend separately on Vercel**:
+
+1. Deploy this repository to **Google Cloud Run** (or HF Spaces) to obtain your public API URL: `https://<YOUR_BACKEND_URL>`.
+2. In **Vercel**, import `NirnayMaiti28/Indic_SLM` with:
    - **Root Directory**: `frontend`
    - **Framework Preset**: `Vite`
-   - **Environment Variable**: `VITE_API_BASE_URL` = `https://<YOUR_HF_USERNAME>-<YOUR_SPACE_NAME>.hf.space`
-3. CORS is pre-configured (`allow_origins=["*"]`) so the Vercel frontend connects directly to the Hugging Face Spaces backend.
+   - **Environment Variable**: `VITE_API_BASE_URL` = `https://<YOUR_BACKEND_URL>`
+3. CORS is pre-configured (`allow_origins=["*"]`) so the Vercel frontend connects directly to the Cloud Run backend.
 
 #### Example Single Prediction Request (cURL)
 ```bash
