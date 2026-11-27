@@ -23,6 +23,7 @@ shap>=0.45
 streamlit>=1.33
 fastapi>=0.110
 uvicorn>=0.29
+python-multipart>=0.0.9
 
 # testing
 pytest>=8.0
